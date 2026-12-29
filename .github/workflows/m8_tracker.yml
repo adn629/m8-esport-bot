@@ -1,0 +1,21 @@
+name: Tracker M8 Esport
+
+on:
+  schedule:
+    # Tous les jours à 09:00 UTC (10:00 heure de Paris en hiver)
+    - cron: '0 9 * * *'
+  workflow_dispatch: # Pour tester manuellement
+
+jobs:
+  check-m8:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Récupérer et envoyer les matchs M8
+        env:
+          DISCORD_WEBHOOK_M8: ${{ secrets.DISCORD_WEBHOOK_M8 }}
+          PANDASCORE_TOKEN: ${{ secrets.PANDASCORE_TOKEN }}
+        run: node send_m8.js
