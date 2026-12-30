@@ -2,20 +2,36 @@ name: Tracker M8 Esport
 
 on:
   schedule:
-    # Tous les jours à 09:00 UTC (10:00 heure de Paris en hiver)
     - cron: '0 9 * * *'
-  workflow_dispatch: # Pour tester manuellement
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   check-m8:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Configurer Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - name: Récupérer et envoyer les matchs M8
         env:
-          DISCORD_WEBHOOK_M8: ${{ secrets.DISCORD_WEBHOOK_M8 }}
           PANDASCORE_TOKEN: ${{ secrets.PANDASCORE_TOKEN }}
+          DISCORD_WEBHOOK_M8: ${{ secrets.DISCORD_WEBHOOK_M8 }}
         run: node send_m8.js
+
+      - name: Sauvegarder l'historique si nouveauté
+        run: |
+          if [ -n "$(git status --porcelain last_m8.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add last_m8.json
+            git commit -m "Update M8 sent matches"
+            git push
+          fi
