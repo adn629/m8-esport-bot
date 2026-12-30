@@ -1,75 +1,94 @@
-const webhookUrl = process.env.DISCORD_WEBHOOK_M8;
-const token = process.env.PANDASCORE_TOKEN;
+const fs = require('fs');
 
-const headers = {
-  Authorization: `Bearer ${token}`,
-  Accept: 'application/json'
-};
+const token = process.env.PANDASCORE_TOKEN;
+const webhookUrl = process.env.DISCORD_WEBHOOK_M8;
+
+if (!token) throw new Error('Secret PANDASCORE_TOKEN manquant.');
+if (!webhookUrl) throw new Error('Secret DISCORD_WEBHOOK_M8 manquant.');
+
+const CACHE_FILE = 'last_m8.json';
 
 async function fetchJson(url) {
-  const res = await fetch(url, { headers });
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json'
+    }
+  });
   if (!res.ok) throw new Error(`Erreur API ${res.status}`);
   return res.json();
 }
 
 async function run() {
-  // 1. Récupère les IDs de l'équipe "Gentle Mates" sur tous les jeux disponibles
-  const teams = await fetchJson('https://api.pandascore.co/teams?search[name]=Gentle Mates');
-  const teamIds = teams.map(t => t.id).join(',');
+  // 1. Récupérer les matchs à venir et en cours de Gentle Mates
+  const [upcoming, running] = await Promise.all([
+    fetchJson('https://api.pandascore.co/matches/upcoming?search[name]=Gentle%20Mates&per_page=10'),
+    fetchJson('https://api.pandascore.co/matches/running?search[name]=Gentle%20Mates&per_page=10')
+  ]);
 
-  if (!teamIds) {
-    console.log('Aucune équipe Gentle Mates trouvée.');
+  const allMatches = [...running, ...upcoming];
+
+  if (allMatches.length === 0) {
+    console.log('Aucun match M8 en cours ou à venir.');
     return;
   }
 
-  // 2. Récupère les matchs en cours et les 5 prochains matchs
-  const [running, upcoming] = await Promise.all([
-    fetchJson(`https://api.pandascore.co/matches/running?filter[opponent_id]=${teamIds}`),
-    fetchJson(`https://api.pandascore.co/matches/upcoming?filter[opponent_id]=${teamIds}&sort=begin_at&per_page=5`)
-  ]);
+  // 2. Créer une signature basée uniquement sur l'ID, la date et le statut
+  const signature = JSON.stringify(
+    allMatches
+      .map((m) => `${m.id}-${m.begin_at}-${m.status}`)
+      .sort()
+  );
 
-  const fields = [];
-
-  if (running.length > 0) {
-    fields.push({
-      name: '🔴 MATCHS EN COURS',
-      value: running.map(m => `**${m.videogame.name}** : ${m.name} (${m.league.name})`).join('\n')
-    });
+  // 3. Comparer avec ce qui a déjà été envoyé
+  if (fs.existsSync(CACHE_FILE)) {
+    const previousSignature = fs.readFileSync(CACHE_FILE, 'utf8');
+    if (previousSignature === signature) {
+      console.log('Aucune nouveauté M8, rien envoyé sur Discord.');
+      return;
+    }
   }
 
-  if (upcoming.length > 0) {
-    fields.push({
-      name: '📅 PROCHAINS MATCHS',
-      value: upcoming.map(m => {
-        const date = new Date(m.begin_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' });
-        return `**${m.videogame.name}** — ${m.name}\n> ${date} (${m.league.name})`;
-      }).join('\n')
-    });
-  }
+  // 4. Construire le message Discord
+  const fields = allMatches.slice(0, 10).map((m) => {
+    const dateStr = m.begin_at
+      ? new Date(m.begin_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })
+      : 'Date à définir';
+    const game = m.videogame?.name || 'Esport';
+    const status = m.status === 'running' ? '🔴 EN COURS' : '⏳ À venir';
+    return {
+      name: `${status} • ${m.name || 'Match M8'}`,
+      value: `🎮 **${game}**\n🗓️ ${dateStr}`,
+      inline: false
+    };
+  });
 
-  if (fields.length === 0) {
-    console.log('Aucun match en cours ou à venir pour M8.');
-    return; // Évite de spammer Discord s'il n'y a rien
-  }
-
-  // 3. Envoie le récapitulatif sur Discord
   const payload = {
-    username: 'M8 Tracker',
-    embeds: [{
-      title: 'Actualités & Matchs — Gentle Mates (M8)',
-      color: 0xffd700, // Couleur Or/Noir style M8
-      fields,
-      timestamp: new Date().toISOString()
-    }]
+    username: 'Tracker M8 Esport',
+    embeds: [
+      {
+        title: '🦅 Nouveautés / Matchs Gentle Mates (M8)',
+        color: 0x000000,
+        fields,
+        timestamp: new Date().toISOString()
+      }
+    ]
   };
 
-  await fetch(webhookUrl, {
+  // 5. Envoyer sur Discord
+  const discordRes = await fetch(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
 
-  console.log('Récapitulatif M8 envoyé sur Discord !');
+  if (!discordRes.ok) {
+    throw new Error(`Erreur Discord ${discordRes.status}: ${await discordRes.text()}`);
+  }
+
+  // 6. Sauvegarder la nouvelle signature pour la prochaine fois
+  fs.writeFileSync(CACHE_FILE, signature, 'utf8');
+  console.log('Nouveauté M8 envoyée et enregistrée dans last_m8.json !');
 }
 
 run();
